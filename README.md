@@ -8,9 +8,51 @@ Español: [README.es.md](README.es.md).
 
 ## Install
 
-* Linux, macOS, Windows: download the archive for your system from
-  [Releases](https://github.com/STR4NG3R/sshtui/releases), extract it and run `sshtui`
-  (`sshtui.exe` on Windows). `checksums.txt` has the SHA-256 of every archive.
+### Linux and macOS (script)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/STR4NG3R/sshtui/main/install.sh | sh
+```
+
+The script detects your OS and CPU (amd64 or arm64), downloads the latest release, verifies it against
+`checksums.txt` and installs `sshtui` to `/usr/local/bin` (asking for sudo if needed). Options:
+
+```sh
+# a specific version, into a directory that needs no sudo
+curl -fsSL https://raw.githubusercontent.com/STR4NG3R/sshtui/main/install.sh \
+  | SSHTUI_VERSION=0.1.0 SSHTUI_INSTALL_DIR=~/.local/bin sh
+```
+
+If you prefer to read the script first: `curl -fsSLO https://raw.githubusercontent.com/STR4NG3R/sshtui/main/install.sh`,
+check it, then run `sh install.sh`.
+
+### Arch Linux (pacman package)
+
+The package is not in the AUR yet, but you can build it with the PKGBUILD from this repository so pacman
+manages it:
+
+```sh
+git clone https://github.com/STR4NG3R/sshtui.git
+cd sshtui/packaging/aur
+sed -i 's/^pkgver=.*/pkgver=0.1.0/' PKGBUILD   # the release you want
+updpkgsums                                     # from pacman-contrib
+makepkg -si                                    # builds, runs the tests, installs
+```
+
+Uninstall with `sudo pacman -R sshtui`. For a new version, change `pkgver` and run `updpkgsums && makepkg -si` again.
+
+### Windows, or manual download
+
+Download the archive for your system from [Releases](https://github.com/STR4NG3R/sshtui/releases)
+(`.zip` for Windows, `.tar.gz` otherwise), extract it and run `sshtui` (`sshtui.exe` on Windows).
+`checksums.txt` has the SHA-256 of every archive.
+
+### Optional: clipboard on Linux
+
+Copy and paste to the system clipboard need `wl-clipboard` (Wayland) or `xclip` / `xsel` (X11).
+Without them sshtui falls back to OSC 52 and an internal buffer.
+
+Your hosts and sessions live in `~/.config/sshtui`; installing or removing sshtui does not touch them.
 
 ## Build and run
 
@@ -167,7 +209,8 @@ so a host known only by its Ed25519 key is not reported as changed when it also 
 | `cmd/demoserver`, `demo/`, `demo.sh` | Demo SSH server, sample hosts, session and sandbox |
 | `docs/` | Screenshots and the script that generates them |
 | `.github/workflows/` | CI (tests on Linux, macOS, Windows) and release (binaries, GitHub release, AUR) |
-| `packaging/aur/PKGBUILD` | AUR package template, filled in by the release workflow |
+| `packaging/aur/PKGBUILD` | Arch package (AUR template, filled in by the release workflow) |
+| `install.sh` | `curl \| sh` installer for Linux and macOS |
 | `*_test.go` | Unit and integration tests |
 
 ## Files

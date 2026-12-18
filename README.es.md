@@ -7,6 +7,21 @@ SSH connection manager with a tmux-like TUI (tabs and split panes).
 
 English, con más capturas y la descripción de cada función: [README.md](README.md).
 
+## Instalar
+
+Linux y macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/STR4NG3R/sshtui/main/install.sh | sh
+```
+
+Descarga la última versión para tu sistema, verifica el checksum y la instala en `/usr/local/bin`
+(con sudo si hace falta). Variables: `SSHTUI_VERSION=0.1.0`, `SSHTUI_INSTALL_DIR=~/.local/bin`.
+
+Arch Linux con pacman: ver "Arch Linux (pacman package)" en [README.md](README.md)
+(`packaging/aur/PKGBUILD` + `makepkg -si`). Windows: descarga el `.zip` de
+[Releases](https://github.com/STR4NG3R/sshtui/releases).
+
 * Conexión SSH nativa en Go (sin `ssh`/`sshpass` externos), terminal virtual propia.
 * Pestañas, splits horizontal/vertical, zoom, scroll, redimensionado.
 * Hosts con contraseña cifrada (AES-256-GCM) o llave privada.
