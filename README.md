@@ -8,7 +8,6 @@ Español: [README.es.md](README.es.md).
 
 ## Install
 
-* Arch Linux (AUR): `yay -S sshtui` (or `paru -S sshtui`).
 * Linux, macOS, Windows: download the archive for your system from
   [Releases](https://github.com/STR4NG3R/sshtui/releases), extract it and run `sshtui`
   (`sshtui.exe` on Windows). `checksums.txt` has the SHA-256 of every archive.
@@ -189,6 +188,6 @@ git push origin v0.1.0
 ```
 
 It runs the tests, builds `linux`, `darwin` and `windows` binaries for amd64 and arm64, publishes them with
-`checksums.txt` as a GitHub release, then updates the AUR package `sshtui` (it builds the package with
-`makepkg` in an Arch container first). The AUR step needs the repository secret `AUR_SSH_PRIVATE_KEY`
-(the private key registered in your AUR account); without it the step is skipped.
+`checksums.txt` as a GitHub release, and can update an AUR package `sshtui` (not published yet; the template is in
+`packaging/aur/`). The AUR step only runs when the repository secret `AUR_SSH_PRIVATE_KEY` exists;
+otherwise it is skipped with a warning.
