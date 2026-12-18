@@ -1,0 +1,50 @@
+# Maintainer: Pablo Eduardo Martinez <13526621+STR4NG3R@users.noreply.github.com>
+# Template: the release workflow fills in pkgver and sha256sums for each tag.
+pkgname=sshtui
+pkgver=0.0.0
+pkgrel=1
+pkgdesc="tmux-like SSH connection manager TUI: tabs, split panes, saved sessions and an encrypted password vault"
+arch=('x86_64' 'aarch64')
+url="https://github.com/STR4NG3R/sshtui"
+license=('MIT')
+depends=('glibc')
+makedepends=('go')
+optdepends=(
+  'sudo: unlock the password vault'
+  'xclip: clipboard support on X11'
+  'xsel: clipboard support on X11'
+  'wl-clipboard: clipboard support on Wayland'
+)
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export GOPATH="$srcdir/gopath"
+  go mod download -x
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export GOPATH="$srcdir/gopath"
+  export CGO_CPPFLAGS="${CPPFLAGS}"
+  export CGO_CFLAGS="${CFLAGS}"
+  export CGO_CXXFLAGS="${CXXFLAGS}"
+  export CGO_LDFLAGS="${LDFLAGS}"
+  export GOFLAGS="-buildmode=pie -trimpath -mod=readonly -modcacherw"
+  go build -ldflags "-linkmode=external -X main.version=$pkgver" -o sshtui .
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export GOPATH="$srcdir/gopath"
+  go test ./...
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 sshtui "$pkgdir/usr/bin/sshtui"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 README.es.md "$pkgdir/usr/share/doc/$pkgname/README.es.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

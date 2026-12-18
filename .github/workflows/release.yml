@@ -1,0 +1,123 @@
+# On every tag vX.Y.Z: run the tests, build binaries for Linux, macOS and
+# Windows, publish a GitHub release, then update the AUR package "sshtui".
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: go test -race ./...
+
+      - name: Build binaries
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            os="${target%/*}" arch="${target#*/}"
+            name="sshtui_${VERSION}_${os}_${arch}"
+            bin=sshtui; [ "$os" = windows ] && bin=sshtui.exe
+            mkdir -p "build/$name"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
+              go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "build/$name/$bin" .
+            cp README.md README.es.md LICENSE "build/$name/"
+            if [ "$os" = windows ]; then
+              (cd build && zip -qr "../dist/$name.zip" "$name")
+            else
+              tar -C build -czf "dist/$name.tar.gz" "$name"
+            fi
+          done
+          (cd dist && sha256sum * > checksums.txt)
+          ls -l dist
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "sshtui $GITHUB_REF_NAME" --generate-notes --verify-tag
+
+  aur:
+    needs: release
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Check AUR key
+        id: key
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "::warning::AUR_SSH_PRIVATE_KEY is not set; skipping the AUR update"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install tools
+        if: steps.key.outputs.skip != 'true'
+        run: pacman -Syu --noconfirm --needed git openssh go
+
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.skip != 'true'
+
+      - name: Prepare PKGBUILD and .SRCINFO
+        if: steps.key.outputs.skip != 'true'
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          URL="https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${GITHUB_REF_NAME}.tar.gz"
+          SUM=$(curl -fsSL "$URL" | sha256sum | cut -d' ' -f1)
+          mkdir -p aur-build
+          sed -e "s/^pkgver=.*/pkgver=${VERSION}/" \
+              -e "s/^pkgrel=.*/pkgrel=1/" \
+              -e "s/^sha256sums=.*/sha256sums=('${SUM}')/" \
+              packaging/aur/PKGBUILD > aur-build/PKGBUILD
+          # makepkg refuses to run as root
+          useradd -m builder
+          chown -R builder aur-build
+          cd aur-build
+          su builder -c "makepkg --printsrcinfo > .SRCINFO"
+          # make sure the package really builds and passes its tests
+          su builder -c "makepkg --noconfirm --cleanbuild"
+          cat PKGBUILD .SRCINFO
+
+      - name: Push to the AUR
+        if: steps.key.outputs.skip != 'true'
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          install -dm700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          # Pin the AUR host key (fingerprint published on https://aur.archlinux.org)
+          ssh-keyscan -t ed25519 aur.archlinux.org > /tmp/aur_key 2>/dev/null
+          FP=$(ssh-keygen -lf /tmp/aur_key | awk '{print $2}')
+          [ "$FP" = "SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4" ] || { echo "AUR host key mismatch: $FP"; exit 1; }
+          cp /tmp/aur_key ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes"
+
+          git clone ssh://aur@aur.archlinux.org/sshtui.git aur-repo
+          cp aur-build/PKGBUILD aur-build/.SRCINFO aur-repo/
+          cd aur-repo
+          git config user.name "Pablo Eduardo Martinez"
+          git config user.email "13526621+STR4NG3R@users.noreply.github.com"
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "AUR package already up to date"
+            exit 0
+          fi
+          git commit -m "Update to ${GITHUB_REF_NAME#v}"
+          git push origin HEAD:master

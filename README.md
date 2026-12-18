@@ -6,6 +6,13 @@ Español: [README.es.md](README.es.md).
 
 ![Workspace with three panes and two tabs](docs/screenshots/workspace.png)
 
+## Install
+
+* Arch Linux (AUR): `yay -S sshtui` (or `paru -S sshtui`).
+* Linux, macOS, Windows: download the archive for your system from
+  [Releases](https://github.com/STR4NG3R/sshtui/releases), extract it and run `sshtui`
+  (`sshtui.exe` on Windows). `checksums.txt` has the SHA-256 of every archive.
+
 ## Build and run
 
 You need a Go toolchain matching `go.mod` (Go 1.27.5 or newer). Nothing else is required to build.
@@ -160,6 +167,8 @@ so a host known only by its Ed25519 key is not reported as changed when it also 
 | `i18n.go` | English and Spanish texts |
 | `cmd/demoserver`, `demo/`, `demo.sh` | Demo SSH server, sample hosts, session and sandbox |
 | `docs/` | Screenshots and the script that generates them |
+| `.github/workflows/` | CI (tests on Linux, macOS, Windows) and release (binaries, GitHub release, AUR) |
+| `packaging/aur/PKGBUILD` | AUR package template, filled in by the release workflow |
 | `*_test.go` | Unit and integration tests |
 
 ## Files
@@ -169,3 +178,17 @@ Config directory (override with `SSHTUI_HOME`): `~/.config/sshtui/` (Linux),
 It holds `config.json`, `hosts.json` and `sessions.json`.
 
 Troubleshooting the mouse: `SSHTUI_DEBUG_MOUSE=/tmp/mouse.log ./sshtui` logs every mouse event.
+
+## Releasing
+
+Push a tag and the `release` workflow does the rest:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+It runs the tests, builds `linux`, `darwin` and `windows` binaries for amd64 and arm64, publishes them with
+`checksums.txt` as a GitHub release, then updates the AUR package `sshtui` (it builds the package with
+`makepkg` in an Arch container first). The AUR step needs the repository secret `AUR_SSH_PRIVATE_KEY`
+(the private key registered in your AUR account); without it the step is skipped.
