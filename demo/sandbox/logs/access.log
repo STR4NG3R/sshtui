@@ -1,0 +1,8 @@
+10.0.4.12 - - [17/Dec/2026:21:58:01 -0600] "GET /api/health HTTP/1.1" 200 17 "-" "kube-probe/1.31"
+10.0.4.31 - - [17/Dec/2026:21:58:03 -0600] "POST /api/login HTTP/1.1" 200 512 "-" "Mozilla/5.0"
+10.0.4.31 - - [17/Dec/2026:21:58:04 -0600] "GET /dashboard HTTP/1.1" 200 8841 "-" "Mozilla/5.0"
+10.0.4.77 - - [17/Dec/2026:21:58:09 -0600] "GET /api/orders?page=2 HTTP/1.1" 200 2290 "-" "curl/8.9"
+10.0.4.12 - - [17/Dec/2026:21:58:11 -0600] "GET /api/health HTTP/1.1" 200 17 "-" "kube-probe/1.31"
+10.0.4.90 - - [17/Dec/2026:21:58:15 -0600] "GET /static/app.js HTTP/1.1" 304 0 "-" "Mozilla/5.0"
+10.0.4.77 - - [17/Dec/2026:21:58:19 -0600] "DELETE /api/orders/991 HTTP/1.1" 403 64 "-" "curl/8.9"
+10.0.4.31 - - [17/Dec/2026:21:58:22 -0600] "GET /api/reports HTTP/1.1" 500 91 "-" "Mozilla/5.0"

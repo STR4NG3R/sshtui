@@ -1,0 +1,8 @@
+[
+  {"name":"demo-layout","saved":"2026-12-17T21:00:00-06:00","active":0,"tabs":[
+    {"name":"web+db","focus":0,"root":{"dir":"h","ratio":0.5,
+      "a":{"host_id":"d1"},
+      "b":{"dir":"v","ratio":0.5,"a":{"host_id":"d2"},"b":{"host_id":"d3"}}}},
+    {"name":"logs","focus":0,"root":{"host_id":"d3"}}
+  ]}
+]

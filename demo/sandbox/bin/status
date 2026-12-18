@@ -1,0 +1,8 @@
+#!/bin/sh
+# fake service status for the demo
+g='\033[32m'; rd='\033[31m'; r='\033[0m'
+printf "SERVICE        STATE     CPU   MEM\n"
+printf "nginx          ${g}running${r}   3%%    120M\n"
+printf "api            ${g}running${r}  41%%    1.2G\n"
+printf "worker         ${g}running${r}  12%%    640M\n"
+printf "reports        ${rd}failed${r}    0%%      0\n"

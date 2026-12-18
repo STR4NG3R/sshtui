@@ -1,0 +1,11 @@
+#!/bin/sh
+# fake psql output for the demo
+cat <<'T'
+  datname  | numbackends | xact_commit |  size
+-----------+-------------+-------------+---------
+ shop      |          14 |     9123471 | 4210 MB
+ analytics |           3 |      880213 | 12 GB
+ auth      |           6 |     2011930 | 318 MB
+(3 rows)
+
+T

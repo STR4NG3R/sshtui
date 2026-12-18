@@ -1,0 +1,6 @@
+[
+  {"id":"d1","name":"web-prod","addr":"127.0.0.1","port":2222,"user":"deploy"},
+  {"id":"d2","name":"db-primary","addr":"127.0.0.1","port":2222,"user":"postgres"},
+  {"id":"d3","name":"logs","addr":"127.0.0.1","port":2222,"user":"ops"},
+  {"id":"d4","name":"staging","addr":"127.0.0.1","port":2222,"user":"deploy"}
+]

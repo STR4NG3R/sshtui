@@ -1,0 +1,9 @@
+#!/bin/sh
+# fake deploy output for the demo
+g='\033[32m'; y='\033[33m'; b='\033[1m'; r='\033[0m'
+printf "${b}==> Deploying web v2.4.1 to production${r}\n"
+printf "  ${g}✔${r} build image          ${y}12.4s${r}\n"
+printf "  ${g}✔${r} run migrations       ${y} 3.1s${r}\n"
+printf "  ${g}✔${r} rolling update 3/3   ${y}21.8s${r}\n"
+printf "  ${g}✔${r} health checks        ${y} 2.0s${r}\n"
+printf "${g}${b}Deployed in 39.3s${r}\n"
