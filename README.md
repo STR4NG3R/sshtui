@@ -73,7 +73,8 @@ make dist           # cross-compile into dist/: linux and macOS (amd64/arm64), w
 ```
 
 Flags: `--lang en|es`, `--restore` (reopen the last session), `--session NAME`, `--scrollback N` (lines of
-history per pane, 100-100000, default 5000; remembered), `--version`.
+history per pane, 100-100000, default 5000; remembered), `--control` (allow `sshtui send-keys` and the other
+control commands), `--headless` and `--size WxH`, `--version`. `sshtui help` lists the control commands.
 
 The demo does not touch your real config or `~/.ssh`. Its "servers" are bash shells on your machine running
 in a temporary sandbox directory, with a few fake commands (`deploy`, `psql`, `status`, `logs/access.log`).
@@ -214,12 +215,30 @@ English (default) and Spanish. Use `--lang es`, press `L`, or set `LANG`; the ch
 * The vault button (or `Ctrl+B k`) locks the vault again: the key is wiped from memory and the sudo timestamp
   is cleared (`sudo -k`). Open connections keep running.
 * This protects against other processes of your user reading the files, not against root.
+  With the control socket on (`--control`, `start-server`), those processes can use your open sessions.
 
 ### Host keys
 
 Host keys are checked against `~/.ssh/known_hosts`. Unknown hosts are added on first connection
 (trust on first use); a changed key is rejected. sshtui asks the server for the key types already recorded,
 so a host known only by its Ed25519 key is not reported as changed when it also has an ECDSA key.
+
+### Control from scripts and AI agents
+
+sshtui can be driven like tmux: `sshtui list-panes`, `send-keys`, `capture-pane`, `new-tab`,
+`split-window`, plus `wait` (for a text or for the prompt) and `run` (type a command and print only
+its output). Start a headless instance with `sshtui start-server`, or the TUI with `sshtui --control`
+to watch what the agent does.
+
+```sh
+sshtui start-server
+sshtui new-tab web-prod && sshtui wait -p -T 20
+sshtui run 'df -h /'
+sshtui send-keys 'htop' Enter && sshtui capture-pane
+```
+
+Control is off by default: whoever opens the socket can type into all your sessions. See
+[docs/agents.md](docs/agents.md) for all commands, targets and the security notes.
 
 ## Keys (prefix Ctrl+B)
 
@@ -249,6 +268,7 @@ so a host known only by its Ed25519 key is not reported as changed when it also 
 | `layout.go` | Split tree (left/right, top/bottom), resizing, focus navigation |
 | `mouse.go`, `menu.go` | Mouse handling, selection, right-click menu, forwarding clicks to remote apps |
 | `files.go`, `transfer.go`, `ops.go`, `hover.go`, `shell.go`, `sudo.go`, `clipfiles.go`, `edit.go` | File copy/cut/paste/delete over SFTP, hover, folder tracking and double click, sudo, system clipboard files, local editor |
+| `ctl.go`, `ctlclient.go`, `ctlkeys.go` | Control socket and the tmux-like client commands (`docs/agents.md`) |
 | `easy.go` | Easy-mode footer buttons, closing the session, vault lock |
 | `selection.go`, `clip.go` | Vim-like copy mode, clipboard (system, OSC 52, internal buffer) |
 | `keys.go` | Keyboard to terminal-sequence translation |

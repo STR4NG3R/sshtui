@@ -166,6 +166,10 @@ func (m *model) onNeedSudo(msg needSudoMsg) tea.Cmd {
 	if pw, ok := msg.p.sudoPassword(); ok {
 		return run(pw)
 	}
+	if m.opts.headless {
+		m.setStatus(T("file.failed", T("sudo.headless")))
+		return nil
+	}
 	m.menu = nil
 	return m.openInput(T("sudo.prompt", what, cleanText(msg.p.User), cleanText(msg.p.Title)), true, "", func(pw string) tea.Cmd {
 		msg.p.setSudoPassword(pw)

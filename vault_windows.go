@@ -93,3 +93,8 @@ func deriveMaster(dir, pw string) ([]byte, error) {
 	}
 	return key, nil
 }
+
+// headlessUnlock: the master password needs a person to type it.
+func headlessUnlock() ([]byte, error) {
+	return nil, errors.New("the master password can not be asked without a terminal")
+}

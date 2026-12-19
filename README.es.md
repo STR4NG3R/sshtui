@@ -36,8 +36,26 @@ Arch Linux con pacman: ver "Arch Linux (pacman package)" en [README.md](README.m
     ./sshtui --session mi-layout      # carga una sesión guardada
     ./sshtui --lang es                # idioma (se recuerda)
     ./sshtui --scrollback 1000        # líneas de historial por panel (100-100000, por defecto 5000; se recuerda)
+    ./sshtui --control                # permite controlarlo con sshtui send-keys, capture-pane... (sshtui help)
 
 En el menú de hosts: `a` agregar, `e` editar, `d` borrar, `enter` conectar, `s` sesiones, `L` idioma.
+
+## Control desde scripts y agentes de IA
+
+sshtui se puede manejar como tmux: `sshtui list-panes`, `send-keys`, `capture-pane`, `new-tab`,
+`split-window`, más `wait` (espera un texto o el prompt) y `run` (escribe un comando e imprime solo su
+salida). Arranca una instancia sin interfaz con `sshtui start-server`, o la TUI con `sshtui --control`
+para ver lo que hace el agente.
+
+```sh
+sshtui start-server
+sshtui new-tab web-prod && sshtui wait -p -T 20
+sshtui run 'df -h /'
+sshtui send-keys 'htop' Enter && sshtui capture-pane
+```
+
+El control está apagado por defecto: quien abra el socket puede escribir en todas tus sesiones. Todos los
+comandos, los destinos (`-t`) y las notas de seguridad están en [docs/agents.md](docs/agents.md) (en inglés).
 
 ## Teclas (prefijo Ctrl+B)
 
@@ -147,7 +165,8 @@ La esquina inferior derecha muestra el modo actual.
 * **Windows**: no hay sudo; se usa una contraseña maestra (scrypt) que se crea la primera vez.
 * Llaves de host: trust-on-first-use contra `~/.ssh/known_hosts`; un cambio de llave se rechaza.
 * Si un root tiene acceso a la máquina, puede leer la clave; esto protege contra lectura del
-  archivo por otros procesos del mismo usuario, no contra root.
+  archivo por otros procesos del mismo usuario, no contra root. Con el socket de control activo
+  (`--control`, `start-server`), esos procesos sí pueden usar tus sesiones abiertas.
 * Autenticación: contraseña, llave privada indicada (la contraseña guardada sirve de passphrase)
   o llaves por defecto de `~/.ssh` sin passphrase.
 

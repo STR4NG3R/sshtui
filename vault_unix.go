@@ -61,6 +61,27 @@ func sudoUnlockCmd() tea.Cmd {
 	})
 }
 
+// headlessUnlock reads the vault key without a terminal: it only works when
+// sudo needs no password right now (a cached "sudo -v", or NOPASSWD).
+func headlessUnlock() ([]byte, error) {
+	var out bytes.Buffer
+	var c *exec.Cmd
+	if os.Geteuid() == 0 {
+		c = exec.Command("sh", "-c", keyScript, "sh", keyFilePath())
+	} else {
+		c = exec.Command("sudo", "-n", "sh", "-c", keyScript, "sh", keyFilePath())
+	}
+	c.Stdout = &out
+	if err := c.Run(); err != nil {
+		return nil, err
+	}
+	k, err := hex.DecodeString(strings.TrimSpace(out.String()))
+	if err != nil || len(k) != 32 {
+		return nil, fmt.Errorf("invalid key file %s", keyFilePath())
+	}
+	return k, nil
+}
+
 // forgetSudo invalidates the cached sudo credentials so the next unlock asks
 // for the password again.
 func forgetSudo() {

@@ -35,8 +35,10 @@ type Tab struct {
 type tickMsg time.Time
 
 type options struct {
-	restore bool
-	session string
+	restore  bool
+	session  string
+	headless bool // no terminal: driven only through the control socket
+	w, h     int  // headless screen size
 }
 
 type formState struct {
@@ -110,6 +112,7 @@ type model struct {
 	confirm confirmState
 
 	pending func() tea.Cmd
+	paneSeq int // last pane id given (%N for the control socket)
 	drag    *dragState
 	moving  *moveState
 }
@@ -123,7 +126,7 @@ func send(msg any) {
 }
 
 func newModel(st *Store, o options) *model {
-	return &model{store: st, vault: &Vault{}, opts: o, mode: modeHosts, easy: !st.Cfg.NoEasy}
+	return &model{store: st, vault: &Vault{}, opts: o, mode: modeHosts, easy: !st.Cfg.NoEasy, w: o.w, h: o.h}
 }
 
 func tick() tea.Cmd {
@@ -169,6 +172,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = m.onPaneEnd(msg)
 	case hoverRefreshMsg:
 		cmd = m.onHoverRefresh()
+	case ctlMsg:
+		cmd = m.onCtl(msg)
 	case needSudoMsg:
 		cmd = m.onNeedSudo(msg)
 	case sudoBadMsg:
@@ -302,6 +307,18 @@ func (m *model) withUnlock(fn func() tea.Cmd) tea.Cmd {
 	if m.vault.Unlocked() {
 		return fn()
 	}
+	if m.opts.headless {
+		// No terminal for sudo: try without asking, else fail clearly.
+		k, err := headlessUnlock()
+		if err == nil {
+			err = m.vault.SetKey(k)
+		}
+		if err != nil {
+			m.setStatus(T("ctl.headlessunlock"))
+			return nil
+		}
+		return fn()
+	}
 	m.pending = fn
 	return m.beginUnlock()
 }
@@ -368,7 +385,8 @@ func (m *model) focusedPane() *Pane {
 }
 
 func (m *model) newPane(hostID string) *Pane {
-	p := &Pane{HostID: hostID}
+	m.paneSeq++
+	p := &Pane{HostID: hostID, ID: m.paneSeq}
 	if h, ok := m.store.HostByID(hostID); ok {
 		p.Title = h.Name
 	}
@@ -391,7 +409,14 @@ func (m *model) startPanes(panes ...*Pane) tea.Cmd {
 		return nil
 	}
 	if need {
-		return m.withUnlock(run)
+		cmd := m.withUnlock(run)
+		if m.opts.headless && !m.vault.Unlocked() {
+			for _, p := range panes {
+				p.Print("\x1b[31m" + T("ctl.headlessunlock") + "\x1b[m\n")
+				p.setState(PaneDead)
+			}
+		}
+		return cmd
 	}
 	return run()
 }
@@ -592,7 +617,7 @@ func (m *model) loadSessionByName(name string) tea.Cmd {
 // loadSession rebuilds the tabs/splits of a session (appended after the
 // current tabs) and reconnects every pane. Always requires unlocking.
 func (m *model) loadSession(s Session) tea.Cmd {
-	return m.withUnlock(func() tea.Cmd {
+	build := func() tea.Cmd {
 		var panes []*Pane
 		first := len(m.tabs)
 		for _, ts := range s.Tabs {
@@ -617,7 +642,31 @@ func (m *model) loadSession(s Session) tea.Cmd {
 		m.setStatus(T("sessions.loaded", name))
 		m.relayout()
 		return m.startPanes(panes...)
-	})
+	}
+	if m.opts.headless && !m.sessionNeedsVault(s) {
+		return build()
+	}
+	return m.withUnlock(build)
+}
+
+// sessionNeedsVault: some host of the session has a saved password.
+func (m *model) sessionNeedsVault(s Session) bool {
+	var walk func(n *NodeSpec) bool
+	walk = func(n *NodeSpec) bool {
+		if n == nil {
+			return false
+		}
+		if h, ok := m.store.HostByID(n.HostID); ok && h.Password != "" {
+			return true
+		}
+		return walk(n.A) || walk(n.B)
+	}
+	for _, t := range s.Tabs {
+		if walk(t.Root) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *model) quit() tea.Cmd {

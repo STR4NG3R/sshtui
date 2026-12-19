@@ -118,7 +118,12 @@ func session(ch ssh.Channel, reqs <-chan *ssh.Request, user, dir string) {
 				_ = ch.Close()
 				return
 			}
-			go func() { _, _ = io.Copy(f, ch) }()
+			go func() {
+				_, _ = io.Copy(f, ch)
+				// The client closed the session: end the shell too, or it
+				// would stay running with nobody attached.
+				_ = cmd.Process.Kill()
+			}()
 			go func() {
 				_, _ = io.Copy(ch, f)
 				_ = cmd.Wait()

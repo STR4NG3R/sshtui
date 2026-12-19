@@ -41,6 +41,7 @@ type paneEndMsg struct {
 
 // Pane is one terminal: a virtual terminal emulator fed by an SSH session.
 type Pane struct {
+	ID     int // stable id, "%ID" for the control socket
 	HostID string
 	Title  string
 	User   string // remote user name, for the sudo prompt
