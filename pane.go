@@ -43,17 +43,25 @@ type paneEndMsg struct {
 type Pane struct {
 	HostID string
 	Title  string
+	User   string // remote user name, for the sudo prompt
 
-	mu     sync.Mutex
-	em     *vt.SafeEmulator
-	w, h   int
-	state  PaneState
-	gen    int
-	client *ssh.Client
-	sess   *ssh.Session
-	stdin  io.WriteCloser
-	sftp   *sftp.Client
-	cwd    atomic.Value // string, directory reported by the shell (OSC 7)
+	mu      sync.Mutex
+	em      *vt.SafeEmulator
+	w, h    int
+	state   PaneState
+	gen     int
+	client  *ssh.Client
+	sess    *ssh.Session
+	stdin   io.WriteCloser
+	sudoPw  string // remote user's password for sudo, memory only
+	sudoSet bool
+	shell   string // login shell of the remote user, once known
+	sftp    *sftp.Client
+	cwd     atomic.Value // string, directory reported by the shell (OSC 7)
+
+	hover   atomic.Pointer[hoverSpan] // file name under the mouse
+	tracked atomic.Bool               // folder tracker already typed
+	listing dirListing                // cached names of the shell folder
 
 	Scroll int  // lines scrolled back (UI state)
 	Sel    *Sel // selection / copy cursor (UI state)
@@ -75,7 +83,7 @@ func (p *Pane) emu() *vt.SafeEmulator {
 			p.w, p.h = 80, 24
 		}
 		p.em = vt.NewSafeEmulator(p.w, p.h)
-		p.em.SetScrollbackSize(5000)
+		p.em.SetScrollbackSize(scrollbackLines)
 		p.em.SetCallbacks(vt.Callbacks{
 			EnableMode:       func(md ansi.Mode) { p.mouseBits.Or(mouseBit(md)) },
 			DisableMode:      func(md ansi.Mode) { p.mouseBits.And(^mouseBit(md)) },
@@ -152,6 +160,7 @@ type paneWriter struct{ p *Pane }
 
 func (w paneWriter) Write(b []byte) (int, error) {
 	n, err := w.p.emu().Write(b)
+	w.p.hover.Store(nil)
 	w.p.dirty.Store(true)
 	if err != nil {
 		return len(b), nil
@@ -170,8 +179,10 @@ func (p *Pane) Connect(h Host, password string, send func(any)) {
 	p.state = PaneConnecting
 	p.mouseBits.Store(0)
 	p.cwd.Store("")
+	p.tracked.Store(false)
 	w, hh := p.w, p.h
 	p.Title = h.Name
+	p.User = h.User
 	p.mu.Unlock()
 	p.Scroll = 0
 	p.Print(T("pane.connecting", h.Target()) + "\n")
@@ -286,6 +297,7 @@ func (p *Pane) Close() {
 	p.gen++
 	sess, client, in, sc := p.sess, p.client, p.stdin, p.sftp
 	p.sess, p.client, p.stdin, p.sftp = nil, nil, nil, nil
+	p.sudoPw, p.sudoSet, p.shell = "", false, ""
 	p.state = PaneIdle
 	p.mu.Unlock()
 	if sc != nil {
@@ -318,6 +330,7 @@ func (p *Pane) Destroy() {
 func (p *Pane) markEnded(err error) {
 	p.mu.Lock()
 	p.sess, p.client, p.stdin, p.sftp = nil, nil, nil, nil
+	p.sudoPw, p.sudoSet, p.shell = "", false, ""
 	p.state = PaneDead
 	p.mu.Unlock()
 	var msg string
@@ -484,7 +497,7 @@ func (p *Pane) RenderLines(focused bool) []string {
 	scroll := p.Scroll
 	p.mu.Unlock()
 	if p.dirty.Swap(false) || p.cache == nil || len(p.cache) != h || p.cacheFocus != focused || p.cacheScrl != scroll {
-		p.cache = renderEmu(em, w, h, scroll, focused && scroll == 0, p.Sel)
+		p.cache = renderEmu(em, w, h, scroll, focused && scroll == 0, p.Sel, p.hover.Load())
 		p.cacheFocus, p.cacheScrl = focused, scroll
 	}
 	return p.cache
@@ -499,7 +512,7 @@ func (p *Pane) MaxScroll() int {
 	return em.ScrollbackLen()
 }
 
-func renderEmu(em *vt.SafeEmulator, w, h, scroll int, cursor bool, sel *Sel) []string {
+func renderEmu(em *vt.SafeEmulator, w, h, scroll int, cursor bool, sel *Sel, hov *hoverSpan) []string {
 	sbLen := 0
 	if !em.IsAltScreen() {
 		sbLen = em.ScrollbackLen()
@@ -531,6 +544,9 @@ func renderEmu(em *vt.SafeEmulator, w, h, scroll int, cursor bool, sel *Sel) []s
 				if c.Width > 1 {
 					width = c.Width
 				}
+			}
+			if hov != nil && hov.Line == idx && x >= hov.A && x <= hov.B {
+				st.Fg, st.Underline = hoverStyle.Fg, hoverStyle.Underline
 			}
 			if showCursor && idx >= sbLen && idx-sbLen == cpos.Y && x == cpos.X {
 				st.Attrs ^= uv.AttrReverse

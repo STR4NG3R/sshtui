@@ -3,13 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io"
-	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"strings"
-	"sync/atomic"
-	"time"
 	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -22,15 +19,23 @@ import (
 // Terminal text comes from the remote side, so it is only used as data: it
 // is never sent to a shell and every path goes through SFTP calls.
 
-// trackCwdSnippet makes bash and zsh report the current directory (OSC 7)
-// at every prompt. It starts with a space so it stays out of the history.
-const trackCwdSnippet = ` if [ -n "$ZSH_VERSION" ]; then precmd() { printf '\033]7;file://%s%s\007' "$HOST" "$PWD"; }; else PROMPT_COMMAND='printf "\033]7;file://%s%s\007" "$HOSTNAME" "$PWD"'; fi; clear` + "\r"
-
 // fileRef is a remote file picked with "Copy file".
 type fileRef struct {
-	src  *Pane
-	path string
-	size int64
+	src   *Pane
+	path  string
+	size  int64 // bytes (for a folder, of all its files)
+	isDir bool
+	files int  // regular files inside a folder
+	cut   bool // move on paste
+}
+
+// describe says what will be transferred: "app.conf (1.2 KiB)" or
+// "logs (3 files, 4.0 MiB)".
+func (f *fileRef) describe() string {
+	if f.isDir {
+		return dirDesc(f.name(), f.files, f.size)
+	}
+	return fmt.Sprintf("%s (%s)", f.name(), humanSize(f.size))
 }
 
 func (f *fileRef) name() string { return path.Base(f.path) }
@@ -40,15 +45,6 @@ type statusMsg string
 type fileCopiedMsg struct {
 	ref *fileRef
 	err error
-}
-
-// parseCwd extracts the path of an OSC 7 file:// URL.
-func parseCwd(s string) string {
-	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "file" || !strings.HasPrefix(u.Path, "/") {
-		return ""
-	}
-	return path.Clean(u.Path)
 }
 
 func (p *Pane) setCwd(s string) { p.cwd.Store(s) }
@@ -74,40 +70,92 @@ func (p *Pane) sftpClient() (*sftp.Client, error) {
 		return nil, errors.New(T("file.nosftp"))
 	}
 	p.sftp = c
+	go cleanStale(c)
 	return c, nil
 }
 
-// baseDir is the directory file names are resolved against.
+// baseDir is the directory file names are resolved against: the one the
+// shell reported (OSC 7), else the one shown in the prompt, else home.
 func (p *Pane) baseDir(c *sftp.Client) string {
 	if d := p.Cwd(); d != "" {
 		return d
 	}
-	d, err := c.Getwd()
+	home, err := c.Getwd()
 	if err != nil {
-		return "/"
+		home = "/"
 	}
-	return d
+	if d := p.promptCwd(); d != "" {
+		if d == "~" || strings.HasPrefix(d, "~/") {
+			return path.Join(home, strings.TrimPrefix(d, "~"))
+		}
+		return d
+	}
+	return home
+}
+
+// promptRe matches the usual bash prompts: "user@host:~/dir$ " (Debian,
+// Ubuntu) and "[user@host ~/dir]$ " (Fedora, RHEL with a full path).
+var promptRe = regexp.MustCompile(`^(?:\S+@[\w.-]+:|\[\S+@[\w.-]+ )(~[^\s\]]*|/[^\s\]]*)\]?[$#%>]`)
+
+// promptCwd reads the directory from the prompt on the cursor line. The
+// shell must be waiting at its prompt; the result is only a guess, which is
+// why OSC 7 is preferred.
+func (p *Pane) promptCwd() string {
+	em := p.emu()
+	if em.IsAltScreen() {
+		return ""
+	}
+	sb, _, _ := p.geom()
+	cy := em.CursorPosition().Y
+	line := p.SelText(&Sel{Has: true, Start: Pos{sb + cy, 0}, End: Pos{sb + cy, 0}, Line: true})
+	mt := promptRe.FindStringSubmatch(strings.TrimSpace(line))
+	if mt == nil {
+		return ""
+	}
+	if strings.HasPrefix(mt[1], "/") {
+		return path.Clean(mt[1])
+	}
+	return mt[1]
+}
+
+// dirHint describes where a paste in this pane goes, for the menu.
+func (p *Pane) dirHint() string {
+	if d := p.Cwd(); d != "" {
+		return d
+	}
+	if d := p.promptCwd(); d != "" {
+		return d
+	}
+	return "~ " + T("file.untracked")
 }
 
 // tokenAt returns the run of non-blank characters at pos.
 func (p *Pane) tokenAt(pos Pos) string {
-	sb, w, _ := p.geom()
+	_, _, tok := p.tokenRange(pos)
+	return tok
+}
+
+// tokenRange returns the columns and text of the non-blank run at pos.
+func (p *Pane) tokenRange(pos Pos) (a, b int, tok string) {
+	sb, w, h := p.geom()
+	if pos.Line < 0 || pos.Line >= sb+h {
+		return 0, 0, ""
+	}
 	blank := func(x int) bool {
-		s := cellText(p.cellAbs(sb, pos.Line, x))
-		r := []rune(s)
+		r := []rune(cellText(p.cellAbs(sb, pos.Line, x)))
 		return len(r) == 0 || unicode.IsSpace(r[0])
 	}
 	if pos.Col < 0 || pos.Col >= w || blank(pos.Col) {
-		return ""
+		return 0, 0, ""
 	}
-	a, b := pos.Col, pos.Col
+	a, b = pos.Col, pos.Col
 	for a > 0 && !blank(a-1) {
 		a--
 	}
 	for b < w-1 && !blank(b+1) {
 		b++
 	}
-	return p.SelText(&Sel{Has: true, Start: Pos{pos.Line, a}, End: Pos{pos.Line, b}})
+	return a, b, p.SelText(&Sel{Has: true, Start: Pos{pos.Line, a}, End: Pos{pos.Line, b}})
 }
 
 // pathCandidates lists the names to try for a piece of terminal text:
@@ -140,8 +188,10 @@ func pathCandidates(tok string) []string {
 	return out
 }
 
-// resolvePath finds which candidate exists as a regular file.
-func resolvePath(c *sftp.Client, p *Pane, cands []string) (string, os.FileInfo, error) {
+// resolvePath finds which candidate exists as a regular file (or, with
+// allowDir, as a folder).
+func resolvePath(c *sftp.Client, p *Pane, cands []string, allowDir ...bool) (string, os.FileInfo, error) {
+	dirOK := len(allowDir) > 0 && allowDir[0]
 	base := p.baseDir(c)
 	isDir := false
 	for _, cand := range cands {
@@ -161,6 +211,9 @@ func resolvePath(c *sftp.Client, p *Pane, cands []string) (string, os.FileInfo, 
 			continue
 		}
 		if fi.IsDir() {
+			if dirOK {
+				return full, fi, nil
+			}
 			isDir = true
 			continue
 		}
@@ -183,16 +236,23 @@ func (m *model) copyFileCmd(p *Pane, tok string) tea.Cmd {
 		if err != nil {
 			return fileCopiedMsg{err: err}
 		}
-		full, fi, err := resolvePath(c, p, cands)
+		full, fi, err := resolvePath(c, p, cands, true)
 		if err != nil {
 			return fileCopiedMsg{err: err}
 		}
-		return fileCopiedMsg{ref: &fileRef{src: p, path: full, size: fi.Size()}}
+		ref := &fileRef{src: p, path: full, size: fi.Size(), isDir: fi.IsDir(), files: 1}
+		if ref.isDir {
+			send(statusMsg(T("file.scanning", ref.name())))
+			if ref.files, ref.size, err = treeSize(remoteFS{c}, full); err != nil {
+				return fileCopiedMsg{err: err}
+			}
+		}
+		return fileCopiedMsg{ref: ref}
 	}
 }
 
-// pasteFileCmd copies the picked file into the directory of pane dst.
-// An existing file is never replaced: the copy gets a numeric suffix.
+// pasteFileCmd copies the picked file or folder into the folder of pane
+// dst. An existing file is never replaced: the copy gets a numeric suffix.
 func (m *model) pasteFileCmd(ref *fileRef, dst *Pane) tea.Cmd {
 	return func() tea.Msg {
 		sc, err := ref.src.sftpClient()
@@ -203,46 +263,30 @@ func (m *model) pasteFileCmd(ref *fileRef, dst *Pane) tea.Cmd {
 		if err != nil {
 			return statusMsg(T("file.failed", err))
 		}
-		in, err := sc.Open(ref.path)
-		if err != nil {
-			return statusMsg(T("file.failed", err))
-		}
-		defer in.Close()
 		dir := dst.baseDir(dc)
-		out, target, err := createUnique(dc, dir, ref.name())
-		if err != nil {
-			return statusMsg(T("file.failed", err))
-		}
-		var done atomic.Int64
-		stop := make(chan struct{})
-		go func() {
-			t := time.NewTicker(300 * time.Millisecond)
-			defer t.Stop()
-			for {
-				select {
-				case <-stop:
-					return
-				case <-t.C:
-					send(statusMsg(T("file.progress", ref.name(), humanSize(done.Load()), humanSize(ref.size))))
+		send(statusMsg(T("file.sending", ref.describe(), dir)))
+		pr := startProgress(ref.name(), ref.size)
+		target, err := copyTree(remoteFS{sc}, ref.path, remoteFS{dc}, dir, pr)
+		pr.end()
+		if needsSudo(err) {
+			return needSudoMsg{p: dst, what: dir, retry: func(pw string) tea.Msg {
+				pr := startProgress(ref.name(), ref.size)
+				defer pr.end()
+				target, err := dst.sudoPlace(pw, dir, ref.isDir, func(stage string) (string, error) {
+					return copyTree(remoteFS{sc}, ref.path, remoteFS{dc}, stage, pr)
+				})
+				if err != nil {
+					return sudoResult(dst, err)
 				}
-			}
-		}()
-		_, err = io.Copy(out, io.TeeReader(in, countWriter{&done}))
-		close(stop)
-		if cerr := out.Close(); err == nil {
-			err = cerr
+				return statusMsg(T("file.pasted", path.Base(target), dir))
+			}}
 		}
 		if err != nil {
-			_ = dc.Remove(target)
 			return statusMsg(T("file.failed", err))
 		}
 		return statusMsg(T("file.pasted", path.Base(target), dir))
 	}
 }
-
-type countWriter struct{ n *atomic.Int64 }
-
-func (c countWriter) Write(b []byte) (int, error) { c.n.Add(int64(len(b))); return len(b), nil }
 
 // createUnique creates dir/name, or dir/name (N) when it already exists.
 func createUnique(c *sftp.Client, dir, name string) (*sftp.File, string, error) {
@@ -265,6 +309,14 @@ func createUnique(c *sftp.Client, dir, name string) (*sftp.File, string, error) 
 	return nil, "", errors.New(T("file.toomany"))
 }
 
+// dirDesc is "name (N files, size)" with the right singular / plural.
+func dirDesc(name string, files int, size int64) string {
+	if files == 1 {
+		return T("file.dirdesc1", name, humanSize(size))
+	}
+	return T("file.dirdesc", name, files, humanSize(size))
+}
+
 func humanSize(n int64) string {
 	const k = 1024
 	if n < k {
@@ -279,18 +331,18 @@ func humanSize(n int64) string {
 	return fmt.Sprintf("%.1f %s", v, u[i])
 }
 
-func (m *model) onFileCopied(msg fileCopiedMsg) {
+func (m *model) onFileCopied(msg fileCopiedMsg) tea.Cmd {
 	if msg.err != nil {
 		m.setStatus(T("file.failed", msg.err))
-		return
+		return nil
 	}
 	m.fileClip = msg.ref
-	m.setStatus(T("file.copied", msg.ref.name(), humanSize(msg.ref.size)))
-}
-
-// trackCwd types the snippet that makes the shell report its directory.
-func (m *model) trackCwd(p *Pane) tea.Cmd {
-	p.Write([]byte(trackCwdSnippet))
-	m.setStatus(T("file.tracking"))
-	return nil
+	if msg.ref.cut {
+		// Not exported: a file manager would copy it and the original
+		// would never be removed.
+		m.setStatus(T("file.cutdone", msg.ref.describe()))
+		return nil
+	}
+	m.setStatus(T("file.copied", msg.ref.describe()))
+	return m.exportCmd(msg.ref)
 }

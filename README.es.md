@@ -35,6 +35,7 @@ Arch Linux con pacman: ver "Arch Linux (pacman package)" en [README.md](README.m
     ./sshtui --restore                # restaura la última sesión
     ./sshtui --session mi-layout      # carga una sesión guardada
     ./sshtui --lang es                # idioma (se recuerda)
+    ./sshtui --scrollback 1000        # líneas de historial por panel (100-100000, por defecto 5000; se recuerda)
 
 En el menú de hosts: `a` agregar, `e` editar, `d` borrar, `enter` conectar, `s` sesiones, `L` idioma.
 
@@ -58,22 +59,53 @@ En el menú de hosts: `a` agregar, `e` editar, `d` borrar, `enter` conectar, `s`
 Al elegir host para un split o pestaña, la primera opción es "el mismo host del panel actual".
 Cargar una sesión agrega sus pestañas después de las que ya estén abiertas.
 
-### Copiar y pegar archivos entre paneles
+### Archivos: copiar, cortar, pegar, eliminar, editar
 
-Después de un `ls`, clic derecho sobre un nombre de archivo y "Copiar archivo bajo el cursor" (también funciona con
-una selección). Luego clic derecho en cualquier panel, del mismo host u otro, y "Pegar archivo aquí". El archivo viaja
+![Hover sobre un nombre de archivo después de ls](docs/screenshots/hover.png)
+
+Después de un `ls`, pasa el mouse sobre un nombre: los archivos y carpetas de la carpeta del shell se subrayan
+(también nombres con espacios, con o sin comillas) y la barra de estado dice qué puedes hacer. Doble clic en una
+carpeta hace `cd` a ella. Clic derecho en un nombre para las acciones de archivo:
+
+![Acciones de archivo en el menú](docs/screenshots/filemenu.png)
+
+* **Copiar** / **Cortar** un archivo o carpeta, luego clic derecho en cualquier panel, del mismo host u otro, y
+  **Pegar** / **Mover**. Mover en el mismo servidor es un renombrado; entre servidores copia y elimina el original
+  solo si la copia funcionó. Mover siempre pregunta antes.
+* **Eliminar** pregunta antes y dice qué se va a borrar (en una carpeta, cuántos archivos y bytes). Los enlaces
+  simbólicos se eliminan, nunca se siguen. Se rechazan `/`, carpetas de primer nivel como `/etc` y tu carpeta personal.
+
+![Aviso de eliminar](docs/screenshots/delete.png)
+
+También funciona con una selección en lugar del nombre bajo el mouse. Los archivos viajan
 por SFTP a través de tus conexiones de sshtui, hacia la carpeta de ese panel. Nunca reemplaza un archivo existente:
-la copia se llama `nombre (1).ext`. Solo se copian archivos, no carpetas.
+la copia se llama `nombre (1).ext`. Las carpetas se copian con todo su contenido (se omiten los enlaces simbólicos); la barra de estado muestra cuántos archivos y bytes se van a transferir.
 
-sshtui conoce la carpeta del shell mediante OSC 7. Si el panel no la reporta, usa "Rastrear carpeta actual" del menú:
-escribe una línea para bash/zsh en ese shell. Sin eso, los nombres se resuelven contra la carpeta personal.
+sshtui conoce la carpeta del shell mediante OSC 7, o de un prompt de bash como `user@host:~/dir$`. Si el prompt no
+muestra la carpeta completa (por ejemplo el prompt de zsh por defecto en macOS, `vh@mac ~ %`), sshtui escribe una
+línea para bash/zsh en el prompt vacío la primera vez que pasas el mouse por el panel. La línea se añade a
+`PROMPT_COMMAND` / `precmd_functions` sin reemplazarlos, empieza con un espacio para no quedar en el historial y se
+borra de la pantalla. "Rastrear carpeta actual" del menú hace lo mismo a mano. La entrada de pegar muestra la carpeta destino.
 El servidor necesita el subsistema SFTP.
+
+"Copiar archivo o carpeta bajo el cursor" también pone una copia local en el portapapeles del sistema como
+archivo, para pegarlo en Thunar, Nautilus, Dolphin o Finder. Al revés también: copia archivos en tu gestor de
+archivos, clic derecho en un panel y "Pegar … en …" para subirlos a esa carpeta. Las copias locales quedan en la
+carpeta de caché del usuario (`~/.cache/sshtui/clipboard`, solo la última). Copiar una carpeta la descarga completa primero. En Linux necesita `wl-clipboard`
+(Wayland) o `xclip` (X11).
 
 Dos entradas más en el mismo menú: "Copiar contenido del archivo al portapapeles" (texto de hasta 1 MiB, a tu
 portapapeles local) y "Editar archivo con editor local". Esta descarga el archivo a una carpeta temporal privada,
 abre `$VISUAL` / `$EDITOR` y lo sube si lo cambiaste. Pregunta antes de sobrescribir si el archivo cambió en el
 servidor mientras editabas, sube mediante un archivo temporal y renombrado, y conserva modo y dueño. Si la subida
-falla, conserva tu copia editada y muestra su ruta. Hasta 5 MiB; sin sudo, así que falla con archivos que solo root puede escribir.
+falla, conserva tu copia editada y muestra su ruta. Hasta 5 MiB.
+
+**Archivos de root.** Si una acción falla con "permiso denegado" (editar `/etc/hosts`, pegar en `/etc`, eliminar o
+mover ahí), sshtui pide la contraseña del usuario remoto y la repite con `sudo`. La contraseña se guarda en memoria
+para ese panel hasta que se desconecta, nunca en disco, y solo se envía a la entrada de sudo. Los datos de los archivos
+nunca pasan por la entrada de sudo: sshtui los prepara por SFTP en una carpeta privada de tu home remoto
+(`~/.sshtui-stage`) y root solo los copia o mueve. Los archivos editados se reescriben en su lugar, así que conservan
+dueño y permisos; los pegados reciben el dueño de la carpeta destino. El usuario debe poder usar sudo en ese servidor.
 
 ## Modos (como vim)
 
@@ -118,6 +150,23 @@ La esquina inferior derecha muestra el modo actual.
   archivo por otros procesos del mismo usuario, no contra root.
 * Autenticación: contraseña, llave privada indicada (la contraseña guardada sirve de passphrase)
   o llaves por defecto de `~/.ssh` sin passphrase.
+
+## Memoria
+
+Medido con `docs/memory.sh` (servidor demo, terminal de 200x50, Linux amd64):
+
+| Estado | RSS |
+|---|---|
+| Gestor de hosts, sin conexiones | 16 MiB |
+| 1 panel conectado | 22 MiB |
+| 4 paneles en 2 pestañas | 34 MiB |
+| 4 paneles con el historial lleno, 5000 líneas cada uno (por defecto) | 167 MiB |
+| 4 paneles con el historial lleno, `--scrollback 1000` | 72 MiB |
+
+Casi toda la memoria es el historial: unos 30 MiB por panel cuando sus 5000 líneas están llenas. Los paneles que
+imprimen poco se quedan cerca de 3 MiB cada uno. Para usar menos, baja el historial con `--scrollback N` (100-100000,
+se guarda en `config.json` como `"scrollback"` y aplica a los paneles que se abran después).
+`SSHTUI_ARGS="--scrollback 1000" docs/memory.sh` repite la medición.
 
 ## Archivos
 

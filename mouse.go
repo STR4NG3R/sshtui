@@ -224,6 +224,14 @@ func (m *model) onMouse(msg tea.MouseMsg) tea.Cmd {
 			m.forward(t, m.fwd.node, msg, m.fwd.btn)
 		case m.msel != nil:
 			m.extendSelection(t, msg, by)
+		case msg.Button == tea.MouseButtonNone:
+			m.updateHover(msg.X, msg.Y)
+			// Programs that asked for all motion (mode 1003) get it.
+			if l := m.leafAt(t, msg.X, by); l != nil && l.Pane.State() == PaneConnected && l.Pane.mouseBits.Load()&16 != 0 {
+				if _, oy := m.origin(t, l); by >= oy {
+					m.forward(t, l, msg, uv.MouseNone)
+				}
+			}
 		}
 		return nil
 	}
@@ -318,6 +326,8 @@ func (m *model) onMouse(msg tea.MouseMsg) tea.Cmd {
 			pos := p.PosAt(msg.X-ox, by-oy)
 			if p.Sel != nil && p.Sel.contains(pos.Line, pos.Col) {
 				m.clickTok = p.SelText(p.Sel)
+			} else if h := p.hoverAt(pos); h != nil {
+				m.clickTok = h.Name // also names with spaces
 			} else {
 				m.clickTok = p.tokenAt(pos)
 			}
@@ -404,6 +414,12 @@ func (m *model) startSelection(t *Tab, l *Node, msg tea.MouseMsg) {
 	case 1:
 		p.setSel(nil)
 	case 2:
+		// Double click on a folder of an ls: open it in the shell.
+		if h := p.hoverAt(pos); h != nil && h.Dir && m.openDir(p, h.Name) {
+			m.msel, m.clicks = nil, 0
+			p.setSel(nil)
+			return
+		}
 		p.setSel(p.wordSel(pos))
 	default:
 		p.setSel(p.lineSel(pos))

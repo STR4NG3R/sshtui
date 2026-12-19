@@ -72,7 +72,8 @@ make test           # go test -race ./...  (includes an in-process SSH server)
 make dist           # cross-compile into dist/: linux and macOS (amd64/arm64), windows
 ```
 
-Flags: `--lang en|es`, `--restore` (reopen the last session), `--session NAME`, `--version`.
+Flags: `--lang en|es`, `--restore` (reopen the last session), `--session NAME`, `--scrollback N` (lines of
+history per pane, 100-100000, default 5000; remembered), `--version`.
 
 The demo does not touch your real config or `~/.ssh`. Its "servers" are bash shells on your machine running
 in a temporary sandbox directory, with a few fake commands (`deploy`, `psql`, `status`, `logs/access.log`).
@@ -122,22 +123,52 @@ places. Connections keep running. From the keyboard: `Ctrl+B {` and `Ctrl+B }`.
 * If the remote program uses the mouse (vim with `mouse=a`, tmux, htop, mc), clicks, drags and wheel go to it.
   Hold Shift to select locally instead.
 
-### Copy and paste files between panes
+### Files: copy, cut, paste, delete, edit
 
-After an `ls`, right click on a file name and choose "Copy file under cursor" (a selection also works).
-Then right click in any pane, on the same or another host, and choose "Paste file here". The file is streamed
+![Hovering a file name after ls](docs/screenshots/hover.png)
+
+After an `ls`, move the mouse over a name: files and folders of the shell's folder are underlined (names with
+spaces too, quoted or not) and the status bar says what you can do. Double click a folder to `cd` into it.
+Right click a name for the file actions:
+
+![File actions in the right-click menu](docs/screenshots/filemenu.png)
+
+* **Copy** / **Cut** a file or folder, then right click in any pane, on the same or another host, and choose
+  **Paste** / **Move**. Moving on the same server is a rename; between servers it copies and removes the original
+  only after the copy succeeded. Moving always asks first.
+* **Delete** asks first and says what will be removed (for a folder, how many files and bytes). Symlinks are
+  removed, never followed. `/`, top-level folders such as `/etc` and your home folder are refused.
+
+![Delete warning](docs/screenshots/delete.png)
+
+A selection also works instead of the name under the mouse. Files are streamed
 through SFTP over your sshtui connections, into the folder of that pane. An existing file is never replaced:
-the copy is named `name (1).ext`. Only regular files are copied, not folders.
+the copy is named `name (1).ext`. Folders are copied with everything inside (symlinks are skipped); the status bar shows how many files and bytes will be transferred.
 
-sshtui learns the folder of the shell from OSC 7. If the pane does not report it, use "Track current folder" in
-the menu: it types a one-line bash/zsh snippet into that shell. Without it, names resolve against the home folder.
+sshtui learns the folder of the shell from OSC 7, or from a bash prompt like `user@host:~/dir$`. When the prompt
+does not show the full folder (for example the default zsh prompt on macOS, `vh@mac ~ %`), sshtui types a one-line
+bash/zsh snippet at the empty prompt the first time you hover a pane. The snippet adds to `PROMPT_COMMAND` /
+`precmd_functions` without replacing them, starts with a space to stay out of the history, and erases itself from the
+screen. "Track current folder" in the menu does the same by hand. The paste entry shows the target folder.
 The server needs the SFTP subsystem.
+
+"Copy file or folder under cursor" also puts a local copy in your system clipboard as a file, so you can paste
+it in Thunar, Nautilus, Dolphin or Finder. The other way works too: copy files in your file manager, right click in
+a pane and choose "Paste … into …" to upload them to that folder. Local copies are kept in the user cache folder
+(`~/.cache/sshtui/clipboard`, only the latest one). Copying a folder downloads all of it first. On Linux this needs `wl-clipboard` (Wayland) or `xclip` (X11).
 
 Two more entries in the same menu: "Copy file contents to clipboard" (text files up to 1 MiB, to your local
 clipboard) and "Edit file with local editor". The latter downloads the file to a private temp folder, opens
 `$VISUAL` / `$EDITOR`, and uploads it if you changed it. It asks before overwriting when the file changed on the
 server meanwhile, uploads through a temporary file and rename, and keeps the mode and owner. If the upload fails,
-your edited copy is kept and its path is shown. Files up to 5 MiB; no sudo, so files only root can write fail.
+your edited copy is kept and its path is shown. Files up to 5 MiB.
+
+**Files of root.** When an action fails with "permission denied" (editing `/etc/hosts`, pasting into `/etc`, deleting
+or moving there), sshtui asks for the password of the remote user and repeats it with `sudo`. The password is kept in
+memory for that pane until it disconnects, never saved, and only sent to sudo's stdin. File data never goes
+through sudo's stdin: sshtui stages it with SFTP in a private folder in your remote home (`~/.sshtui-stage`), and
+root only copies or moves it. Edited files are rewritten in place, so their owner and mode stay; pasted files get the
+owner of the target folder. The user must be allowed to use sudo on that server.
 
 ### Vim-like modes
 
@@ -217,6 +248,7 @@ so a host known only by its Ed25519 key is not reported as changed when it also 
 | `pane.go` | One SSH connection and virtual terminal (x/vt) per pane, host-key check, rendering |
 | `layout.go` | Split tree (left/right, top/bottom), resizing, focus navigation |
 | `mouse.go`, `menu.go` | Mouse handling, selection, right-click menu, forwarding clicks to remote apps |
+| `files.go`, `transfer.go`, `ops.go`, `hover.go`, `shell.go`, `sudo.go`, `clipfiles.go`, `edit.go` | File copy/cut/paste/delete over SFTP, hover, folder tracking and double click, sudo, system clipboard files, local editor |
 | `easy.go` | Easy-mode footer buttons, closing the session, vault lock |
 | `selection.go`, `clip.go` | Vim-like copy mode, clipboard (system, OSC 52, internal buffer) |
 | `keys.go` | Keyboard to terminal-sequence translation |
@@ -229,6 +261,22 @@ so a host known only by its Ed25519 key is not reported as changed when it also 
 | `packaging/aur/PKGBUILD` | Arch package (AUR template, filled in by the release workflow) |
 | `install.sh` | `curl \| sh` installer for Linux and macOS |
 | `*_test.go` | Unit and integration tests |
+
+## Memory
+
+Measured with `docs/memory.sh` (demo server, terminal 200x50, Linux amd64):
+
+| State | RSS |
+|---|---|
+| Host manager, no connections | 16 MiB |
+| 1 pane connected | 22 MiB |
+| 4 panes in 2 tabs | 34 MiB |
+| 4 panes with full scrollback, 5000 lines each (default) | 167 MiB |
+| 4 panes with full scrollback, `--scrollback 1000` | 72 MiB |
+
+Most of the memory is the scrollback: about 30 MiB per pane when its 5000 lines are full. Panes that print little
+stay near 3 MiB each. To use less, lower the history with `--scrollback N` (saved in `config.json` as `"scrollback"`;
+it applies to panes opened afterwards). `SSHTUI_ARGS="--scrollback 1000" docs/memory.sh` repeats the measurement.
 
 ## Files
 

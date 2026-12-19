@@ -75,6 +75,28 @@ func (n *NodeSpec) leaves() int {
 type Config struct {
 	Lang   string `json:"lang"`
 	NoEasy bool   `json:"no_easy,omitempty"` // easy mode is on unless disabled
+	// Scrollback is the history kept per pane, in lines (0 = default).
+	Scrollback int `json:"scrollback,omitempty"`
+}
+
+const (
+	defaultScrollback = 5000
+	minScrollback     = 100
+	maxScrollback     = 100000
+)
+
+// scrollbackLines is the history size used for new panes.
+var scrollbackLines = defaultScrollback
+
+// validScrollback reports whether n is an accepted history size.
+func validScrollback(n int) bool { return n >= minScrollback && n <= maxScrollback }
+
+// applyScrollback sets the history size from the config (or the default).
+func applyScrollback(n int) {
+	scrollbackLines = defaultScrollback
+	if validScrollback(n) {
+		scrollbackLines = n
+	}
 }
 
 const lastSessionName = "__last__"

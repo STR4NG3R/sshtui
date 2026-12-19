@@ -42,6 +42,7 @@ type editSession struct {
 	hash   [sha256.Size]byte
 	mode   os.FileMode
 	editor string
+	sudo   bool // the file was only readable with sudo
 }
 
 type editReadyMsg struct {
@@ -88,7 +89,8 @@ func hashFile(name string) (h [sha256.Size]byte, err error) {
 	return h, nil
 }
 
-// editFileCmd resolves the text and downloads the file.
+// editFileCmd resolves the text and downloads the file. A file the user
+// cannot read is downloaded with sudo (after asking for the password).
 func (m *model) editFileCmd(p *Pane, tok string) tea.Cmd {
 	cands := pathCandidates(tok)
 	editor := localEditor()
@@ -110,22 +112,48 @@ func (m *model) editFileCmd(p *Pane, tok string) tea.Cmd {
 		if fi.Size() > maxEditSize {
 			return editReadyMsg{err: errors.New(T("edit.toobig", humanSize(maxEditSize)))}
 		}
-		dir, err := os.MkdirTemp("", "sshtui-edit-")
-		if err != nil {
-			return editReadyMsg{err: err}
+		newSession := func(fetch func(local string) error) tea.Msg {
+			dir, err := os.MkdirTemp("", "sshtui-edit-")
+			if err != nil {
+				return editReadyMsg{err: err}
+			}
+			es := &editSession{pane: p, path: full, dir: dir, tmp: filepath.Join(dir, localName(path.Base(full))),
+				orig: remoteState{fi.ModTime(), fi.Size()}, mode: fi.Mode().Perm(), editor: strings.Join(editor, "\x00")}
+			if err := fetch(es.tmp); err != nil {
+				es.cleanup()
+				return err
+			}
+			if es.hash, err = hashFile(es.tmp); err != nil {
+				es.cleanup()
+				return editReadyMsg{err: err}
+			}
+			return editReadyMsg{es: es}
 		}
-		es := &editSession{pane: p, path: full, dir: dir, tmp: filepath.Join(dir, path.Base(full)),
-			orig: remoteState{fi.ModTime(), fi.Size()}, mode: fi.Mode().Perm(), editor: editor[0]}
-		es.editor = strings.Join(editor, "\x00")
-		if err := download(c, full, es.tmp); err != nil {
-			es.cleanup()
-			return editReadyMsg{err: err}
+		res := newSession(func(local string) error { return download(c, full, local) })
+		if err, ok := res.(error); ok {
+			if !isPermission(err) {
+				return editReadyMsg{err: err}
+			}
+			return needSudoMsg{p: p, what: full, retry: func(pw string) tea.Msg {
+				res := newSession(func(local string) error {
+					b, err := p.sudoRead(pw, full, maxEditSize)
+					if err != nil {
+						return err
+					}
+					return os.WriteFile(local, b, 0o600)
+				})
+				if err, ok := res.(error); ok {
+					return sudoResult(p, err)
+				}
+				r := res.(editReadyMsg)
+				if r.err != nil {
+					return r
+				}
+				r.es.sudo = true
+				return r
+			}}
 		}
-		if es.hash, err = hashFile(es.tmp); err != nil {
-			es.cleanup()
-			return editReadyMsg{err: err}
-		}
-		return editReadyMsg{es: es}
+		return res
 	}
 }
 
@@ -159,7 +187,13 @@ func (m *model) onEditReady(msg editReadyMsg) tea.Cmd {
 	return tea.ExecProcess(cmd, func(err error) tea.Msg { return editDoneMsg{es: es, err: err} })
 }
 
+// onEditDone runs after the editor exits. Bubble Tea restores the alt
+// screen and bracketed paste but not mouse reporting, so turn it on again.
 func (m *model) onEditDone(msg editDoneMsg) tea.Cmd {
+	return tea.Batch(tea.EnableMouseAllMotion, m.afterEdit(msg))
+}
+
+func (m *model) afterEdit(msg editDoneMsg) tea.Cmd {
 	es := msg.es
 	if msg.err != nil {
 		es.cleanup()
@@ -196,9 +230,27 @@ func (m *model) onEditDone(msg editDoneMsg) tea.Cmd {
 
 func (m *model) uploadCmd(es *editSession) tea.Cmd {
 	return func() tea.Msg {
+		viaSudo := func() tea.Msg {
+			return needSudoMsg{p: es.pane, what: es.path, retry: func(pw string) tea.Msg {
+				if err := es.pane.sudoWrite(pw, es.path, es.tmp); err != nil {
+					if errors.Is(err, errBadSudo) {
+						return sudoResult(es.pane, err)
+					}
+					return statusMsg(T("edit.keptlocal", err, es.tmp))
+				}
+				es.cleanup()
+				return statusMsg(T("edit.saved", path.Base(es.path)))
+			}}
+		}
+		if es.sudo {
+			return viaSudo()
+		}
 		c, err := es.pane.sftpClient()
 		if err == nil {
 			err = upload(c, es)
+		}
+		if isPermission(err) {
+			return viaSudo()
 		}
 		if err != nil {
 			return statusMsg(T("edit.keptlocal", err, es.tmp))
@@ -290,6 +342,15 @@ func (m *model) copyContentCmd(p *Pane, tok string) tea.Cmd {
 			return clipTextMsg{err: errors.New(T("edit.toobig", humanSize(maxClipSize)))}
 		}
 		f, err := c.Open(full)
+		if isPermission(err) {
+			return needSudoMsg{p: p, what: full, retry: func(pw string) tea.Msg {
+				b, err := p.sudoRead(pw, full, maxClipSize)
+				if err != nil {
+					return sudoResult(p, err)
+				}
+				return textMsg(b)
+			}}
+		}
 		if err != nil {
 			return clipTextMsg{err: err}
 		}
@@ -298,11 +359,15 @@ func (m *model) copyContentCmd(p *Pane, tok string) tea.Cmd {
 		if err != nil {
 			return clipTextMsg{err: err}
 		}
-		if strings.IndexByte(string(b), 0) >= 0 {
-			return clipTextMsg{err: errors.New(T("edit.binary"))}
-		}
-		return clipTextMsg{text: string(b)}
+		return textMsg(b)
 	}
+}
+
+func textMsg(b []byte) clipTextMsg {
+	if strings.IndexByte(string(b), 0) >= 0 {
+		return clipTextMsg{err: errors.New(T("edit.binary"))}
+	}
+	return clipTextMsg{text: string(b)}
 }
 
 type clipTextMsg struct {

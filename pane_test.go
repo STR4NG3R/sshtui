@@ -77,11 +77,28 @@ func startTestServerKeys(t *testing.T) (host string, port int, edPub ssh.PublicK
 									ch.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
 									ch.Close()
 								}()
+							case "exec":
+								// "sh -c" the command; tests put a fake sudo first in PATH.
+								r.Reply(true, nil)
+								n := int(r.Payload[0])<<24 | int(r.Payload[1])<<16 | int(r.Payload[2])<<8 | int(r.Payload[3])
+								cmd := exec.Command("sh", "-c", string(r.Payload[4:4+n]))
+								cmd.Dir = os.Getenv("HOME")
+								cmd.Stdout, cmd.Stderr = ch, ch.Stderr()
+								in, _ := cmd.StdinPipe()
+								go func() { io.Copy(in, ch); in.Close() }()
+								go func() {
+									code := byte(0)
+									if err := cmd.Run(); err != nil {
+										code = 1
+									}
+									ch.SendRequest("exit-status", false, []byte{0, 0, 0, code})
+									ch.Close()
+								}()
 							case "subsystem":
 								if len(r.Payload) >= 4 && string(r.Payload[4:]) == "sftp" {
 									r.Reply(true, nil)
 									go func() {
-										srv, err := sftp.NewServer(ch)
+										srv, err := sftp.NewServer(ch, sftp.WithServerWorkingDirectory(os.Getenv("HOME")))
 										if err == nil {
 											_ = srv.Serve()
 										}

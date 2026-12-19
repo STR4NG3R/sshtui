@@ -71,4 +71,15 @@ K q; K C-b L
 K C-b l
 shot sessions
 K Escape
+
+# Files: hover over a name after ls, the file menu, and the delete warning
+K C-b c; sleep .3; K Enter; sleep 1.5; fresh; run 'cd config && ls -l'
+K C-b ,; K C-u; K "files" Enter
+mouse 35 50 6 M; sleep .3; mouse 35 52 6 M
+shot hover
+mouse 2 52 6 M; mouse 2 52 6 m
+shot filemenu
+K Down Down Down Down Down Enter   # "Delete file or folder..."
+shot delete 1.2
+K n
 echo done

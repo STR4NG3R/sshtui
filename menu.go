@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -15,6 +16,9 @@ type menuItem struct {
 	enabled bool
 	sep     bool
 	run     func() tea.Cmd
+	// drop: 1 = hidden when disabled (file actions); 2 and 3 = whole
+	// sections removed, 2 first, when the menu does not fit the screen.
+	drop int
 }
 
 type menuState struct {
@@ -52,9 +56,32 @@ func (m *model) openMenu(l *Node, x, y int) tea.Cmd {
 	tok := m.clickTok
 	m.clickTok = ""
 	cands := pathCandidates(tok)
-	pasteLabel := T("menu.pastefile")
-	if m.fileClip != nil {
-		pasteLabel = T("menu.pastefilen", m.fileClip.name())
+	// Files copied in a local file manager win over a remote file copied in
+	// sshtui, unless the clipboard still holds our own copy of that file.
+	var local []string
+	if connected {
+		for _, f := range clipboardFiles() {
+			if !inClipCache(f) {
+				local = append(local, f)
+			}
+		}
+	}
+	pasteLabel, pasteOK := T("menu.pastefile"), connected && (m.fileClip != nil || len(local) > 0)
+	pasteRun := func() tea.Cmd { return m.pasteFileCmd(m.fileClip, p) }
+	if m.fileClip != nil && m.fileClip.cut {
+		pasteRun = func() tea.Cmd { return m.askMoveCmd(m.fileClip, p) }
+	}
+	switch {
+	case len(local) == 1:
+		pasteLabel = T("menu.pastefilen", filepath.Base(local[0]), p.dirHint())
+		pasteRun = func() tea.Cmd { return m.uploadLocalCmd(local, p) }
+	case len(local) > 1:
+		pasteLabel = T("menu.pastefiles", len(local), p.dirHint())
+		pasteRun = func() tea.Cmd { return m.uploadLocalCmd(local, p) }
+	case m.fileClip != nil && m.fileClip.cut:
+		pasteLabel = T("menu.movefilen", m.fileClip.name(), p.dirHint())
+	case m.fileClip != nil:
+		pasteLabel = T("menu.pastefilen", m.fileClip.name(), p.dirHint())
 	}
 	items := []menuItem{
 		{label: T("menu.copy"), hint: "y", enabled: hasSel, run: func() tea.Cmd {
@@ -66,35 +93,42 @@ func (m *model) openMenu(l *Node, x, y int) tea.Cmd {
 		{label: T("menu.paste"), hint: "Ctrl+B ]", enabled: connected, run: m.pasteText},
 		{label: T("menu.copymode"), hint: "Ctrl+B [", enabled: true, run: func() tea.Cmd { m.enterCopy(); return nil }},
 		{sep: true},
-		{label: T("menu.copyfile"), enabled: connected && len(cands) > 0, run: func() tea.Cmd {
+		{drop: 1, label: T("menu.copyfile"), enabled: connected && len(cands) > 0, run: func() tea.Cmd {
 			m.setStatus(T("file.looking"))
 			return m.copyFileCmd(p, tok)
 		}},
-		{label: pasteLabel, enabled: connected && m.fileClip != nil, run: func() tea.Cmd {
-			return m.pasteFileCmd(m.fileClip, p)
+		{drop: 1, label: T("menu.cutfile"), enabled: connected && len(cands) > 0, run: func() tea.Cmd {
+			m.setStatus(T("file.looking"))
+			return m.cutFileCmd(p, tok)
 		}},
-		{label: T("menu.copycontent"), enabled: connected && len(cands) > 0, run: func() tea.Cmd {
+		{drop: 1, label: pasteLabel, enabled: pasteOK, run: pasteRun},
+		{drop: 1, label: T("menu.deletefile"), enabled: connected && len(cands) > 0, run: func() tea.Cmd {
+			m.setStatus(T("file.looking"))
+			return m.deleteFileCmd(p, tok)
+		}},
+		{drop: 1, label: T("menu.copycontent"), enabled: connected && len(cands) > 0, run: func() tea.Cmd {
 			m.setStatus(T("file.looking"))
 			return m.copyContentCmd(p, tok)
 		}},
-		{label: T("menu.editfile"), enabled: connected && len(cands) > 0, run: func() tea.Cmd {
+		{drop: 1, label: T("menu.editfile"), enabled: connected && len(cands) > 0, run: func() tea.Cmd {
 			m.setStatus(T("file.looking"))
 			return m.editFileCmd(p, tok)
 		}},
-		{label: T("menu.trackcwd"), enabled: connected && p.Cwd() == "", run: func() tea.Cmd { return m.trackCwd(p) }},
+		{drop: 1, label: T("menu.trackcwd"), enabled: connected && p.Cwd() == "", run: func() tea.Cmd { return m.trackCwd(p, false) }},
 		{sep: true},
-		{label: T("menu.splith"), hint: "Ctrl+B %", enabled: true, run: act("%")},
-		{label: T("menu.splitv"), hint: "Ctrl+B \"", enabled: true, run: act("\"")},
-		{label: T("menu.zoom"), hint: "Ctrl+B z", enabled: multi, run: act("z")},
-		{label: T("menu.close"), hint: "Ctrl+B x", enabled: true, run: act("x")},
-		{label: T("menu.reconnect"), hint: "Ctrl+B r", enabled: p.State() != PaneConnecting, run: act("r")},
+		{drop: 3, label: T("menu.splith"), hint: "Ctrl+B %", enabled: true, run: act("%")},
+		{drop: 3, label: T("menu.splitv"), hint: "Ctrl+B \"", enabled: true, run: act("\"")},
+		{drop: 3, label: T("menu.zoom"), hint: "Ctrl+B z", enabled: multi, run: act("z")},
+		{drop: 3, label: T("menu.close"), hint: "Ctrl+B x", enabled: true, run: act("x")},
+		{drop: 3, label: T("menu.reconnect"), hint: "Ctrl+B r", enabled: p.State() != PaneConnecting, run: act("r")},
 		{sep: true},
-		{label: T("menu.vault"), hint: "Ctrl+B k", enabled: true, run: act("k")},
-		{label: T("menu.easy"), hint: "Ctrl+B e", enabled: true, run: act("e")},
-		{label: T("menu.newtab"), hint: "Ctrl+B c", enabled: true, run: act("c")},
-		{label: T("menu.savesession"), hint: "Ctrl+B s", enabled: true, run: act("s")},
-		{label: T("menu.hosts"), hint: "Ctrl+B h", enabled: true, run: act("h")},
+		{drop: 2, label: T("menu.vault"), hint: "Ctrl+B k", enabled: true, run: act("k")},
+		{drop: 2, label: T("menu.easy"), hint: "Ctrl+B e", enabled: true, run: act("e")},
+		{drop: 2, label: T("menu.newtab"), hint: "Ctrl+B c", enabled: true, run: act("c")},
+		{drop: 2, label: T("menu.savesession"), hint: "Ctrl+B s", enabled: true, run: act("s")},
+		{drop: 2, label: T("menu.hosts"), hint: "Ctrl+B h", enabled: true, run: act("h")},
 	}
+	items = fitMenu(items, m.h)
 	mn := &menuState{items: items, node: l}
 	mn.x = clamp(x, 0, maxInt(m.w-mn.width(), 0))
 	mn.y = clamp(y, 0, maxInt(m.h-mn.height(), 0))
@@ -106,6 +140,35 @@ func (m *model) openMenu(l *Node, x, y int) tea.Cmd {
 	}
 	m.menu = mn
 	return nil
+}
+
+// fitMenu hides unavailable file actions and, if the menu is still taller
+// than the screen, drops the sections that also have keys or buttons.
+func fitMenu(items []menuItem, screenH int) []menuItem {
+	keep := func(drop int) []menuItem {
+		var out []menuItem
+		for _, it := range items {
+			if it.drop == 1 && !it.enabled || it.drop >= drop {
+				continue
+			}
+			if it.sep && (len(out) == 0 || out[len(out)-1].sep) {
+				continue
+			}
+			out = append(out, it)
+		}
+		for len(out) > 0 && out[len(out)-1].sep {
+			out = out[:len(out)-1]
+		}
+		return out
+	}
+	out := keep(99)
+	for _, d := range []int{2, 3} {
+		if len(out)+2 <= screenH {
+			break
+		}
+		out = keep(d)
+	}
+	return out
 }
 
 func (m *model) menuMove(d int) {

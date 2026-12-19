@@ -40,3 +40,23 @@ func TestSplitRemoveAndSpec(t *testing.T) {
 		t.Fatalf("ratio = %v", root.Ratio)
 	}
 }
+
+func TestScrollbackSetting(t *testing.T) {
+	defer applyScrollback(0)
+	for in, want := range map[int]int{0: defaultScrollback, 50: defaultScrollback, 2000: 2000, 200000: defaultScrollback} {
+		applyScrollback(in)
+		if scrollbackLines != want {
+			t.Errorf("applyScrollback(%d) = %d, want %d", in, scrollbackLines, want)
+		}
+	}
+	applyScrollback(300)
+	p := &Pane{}
+	p.Resize(20, 5)
+	for i := 0; i < 1000; i++ {
+		p.Print("x\n")
+	}
+	if n := p.MaxScroll(); n != 300 {
+		t.Errorf("history = %d lines, want 300", n)
+	}
+	p.Destroy()
+}

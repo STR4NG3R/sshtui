@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -89,6 +91,8 @@ type model struct {
 	clip       string   // internal clipboard buffer
 	fileClip   *fileRef // remote file picked with "Copy file"
 	clickTok   string   // text under the last right click
+	hoverX     int      // last mouse position, for the hover underline
+	hoverY     int
 
 	lastClick  time.Time
 	lastClickX int
@@ -138,7 +142,18 @@ func (m *model) Init() tea.Cmd {
 }
 
 func (m *model) setStatus(s string) {
-	m.status, m.statusAt = s, time.Now()
+	m.status, m.statusAt = cleanText(s), time.Now()
+}
+
+// cleanText replaces control characters, so names printed by a server can
+// not send escape sequences to the real terminal or fake other text.
+func cleanText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || unicode.IsControl(r) && r != '\n' {
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 // ---------------------------------------------------------------- Update
@@ -152,6 +167,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = tick()
 	case paneEndMsg:
 		cmd = m.onPaneEnd(msg)
+	case hoverRefreshMsg:
+		cmd = m.onHoverRefresh()
+	case needSudoMsg:
+		cmd = m.onNeedSudo(msg)
+	case sudoBadMsg:
+		m.onSudoBad(msg)
+	case askMsg:
+		m.onAsk(msg)
+	case movedMsg:
+		m.onMoved(msg)
 	case statusMsg:
 		m.setStatus(string(msg))
 	case editReadyMsg:
@@ -165,7 +190,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = m.copyText(msg.text)
 		}
 	case fileCopiedMsg:
-		m.onFileCopied(msg)
+		cmd = m.onFileCopied(msg)
 	case unlockMsg:
 		cmd = m.onUnlock(msg)
 	case tea.KeyMsg:
@@ -301,7 +326,7 @@ func (m *model) beginUnlock() tea.Cmd {
 // through tea.ExecProcess, which releases the terminal; Bubble Tea does not
 // re-enable the mouse afterwards, so we do it explicitly.
 func (m *model) onUnlock(msg unlockMsg) tea.Cmd {
-	return tea.Batch(tea.EnableMouseCellMotion, m.afterUnlock(msg))
+	return tea.Batch(tea.EnableMouseAllMotion, m.afterUnlock(msg))
 }
 
 func (m *model) afterUnlock(msg unlockMsg) tea.Cmd {
