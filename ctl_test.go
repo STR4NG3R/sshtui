@@ -53,11 +53,15 @@ func TestParseCtlFlags(t *testing.T) {
 }
 
 func TestOutputBetween(t *testing.T) {
-	if got := outputBetween([]string{"u@h:~$ echo a; echo b", "a", "b", "u@h:~$", ""}); got != "a\nb\n" {
+	if got := outputBetween([]string{"u@h:~$ echo a; echo b", "a", "b", "u@h:~$", ""}, "echo a; echo b"); got != "a\nb\n" {
 		t.Errorf("got %q", got)
 	}
-	if got := outputBetween([]string{"u@h:~$ true", "u@h:~$"}); got != "" {
+	if got := outputBetween([]string{"u@h:~$ true", "u@h:~$"}, "true"); got != "" {
 		t.Errorf("no output: %q", got)
+	}
+	// echo split over two lines (bash 3.2 on macOS, or a wrapped command)
+	if got := outputBetween([]string{"u@h:~$ echo hel", "lo; echo world", "hello", "world", "u@h:~$"}, "echo hello; echo world"); got != "hello\nworld\n" {
+		t.Errorf("split echo: %q", got)
 	}
 }
 

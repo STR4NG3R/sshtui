@@ -488,7 +488,7 @@ func ctlRun(c *ctlClient, f ctlFlags, out io.Writer) error {
 		}
 		lines := strings.Split(strings.TrimRight(r.Text, "\n"), "\n")
 		if r.Pane.Idle && len(lines) > 1 {
-			fmt.Fprint(out, outputBetween(lines))
+			fmt.Fprint(out, outputBetween(lines, cmd))
 			return nil
 		}
 		if r.Pane.State == "dead" {
@@ -503,18 +503,28 @@ func ctlRun(c *ctlClient, f ctlFlags, out io.Writer) error {
 // runHistory: lines of history read before "run", only to know the size.
 const runHistory = 0
 
-// outputBetween drops the first line (prompt + command; a long command
-// wraps over several lines, so all lines up to the echo end are dropped)
-// and the last one (the new prompt).
-func outputBetween(lines []string) string {
+// outputBetween drops the echo of the command at the top and the new
+// prompt at the bottom. The echo can take several lines: a long command
+// wraps, and some shells (bash 3.2 on macOS) redraw it over two lines. So
+// lines are dropped until, joined, they contain the whole command.
+func outputBetween(lines []string, cmd string) string {
 	end := len(lines) - 1
 	for end > 0 && strings.TrimSpace(lines[end]) == "" {
 		end--
 	}
-	if end <= 1 {
+	start := 1
+	var echo strings.Builder
+	for i := 0; i < end; i++ {
+		echo.WriteString(strings.TrimRight(lines[i], " "))
+		if strings.Contains(echo.String(), cmd) {
+			start = i + 1
+			break
+		}
+	}
+	if start >= end {
 		return ""
 	}
-	return strings.Join(lines[1:end], "\n") + "\n"
+	return strings.Join(lines[start:end], "\n") + "\n"
 }
 
 func tail(s string, n int) string {
