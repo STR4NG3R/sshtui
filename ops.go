@@ -100,21 +100,37 @@ func resolveLinks(c *sftp.Client, dir string) string {
 // system folders above, the home folder and its parents. Symlinks in the
 // parent folder are resolved first, so "~/link-to-root/etc" is "/etc".
 func protectedPath(c *sftp.Client, p string, isDir bool) bool {
-	p = path.Join(resolveLinks(c, path.Dir(path.Clean(p))), path.Base(path.Clean(p)))
-	parts := strings.Split(strings.Trim(p, "/"), "/")
-	if p == "/" || len(parts) <= 1 {
-		return true
+	orig := path.Clean(p)
+	real := path.Join(resolveLinks(c, path.Dir(orig)), path.Base(orig))
+	home := ""
+	if h, err := c.Getwd(); err == nil {
+		home = resolveLinks(c, h)
 	}
-	if isDir && len(parts) == 2 && systemDirs[parts[0]] {
-		return true
+	// Check the path as typed and as resolved, and the resolved one without
+	// the macOS system prefixes (/etc is /private/etc, /home is
+	// /System/Volumes/Data/home there).
+	cands := []string{orig, real}
+	for _, pre := range []string{"/private", "/System/Volumes/Data"} {
+		if s, ok := strings.CutPrefix(real, pre+"/"); ok {
+			cands = append(cands, "/"+s)
+		}
 	}
-	if home, err := c.Getwd(); err == nil {
-		home = resolveLinks(c, home)
-		if home == p || strings.HasPrefix(home+"/", p+"/") {
+	for _, q := range cands {
+		if systemPath(q, isDir) || home != "" && (home == q || strings.HasPrefix(home+"/", q+"/")) {
 			return true
 		}
 	}
 	return false
+}
+
+// systemPath: "/", a top-level folder, or a folder right under one of the
+// systemDirs.
+func systemPath(p string, isDir bool) bool {
+	parts := strings.Split(strings.Trim(p, "/"), "/")
+	if p == "/" || len(parts) <= 1 {
+		return true
+	}
+	return isDir && len(parts) == 2 && systemDirs[parts[0]]
 }
 
 // deleteFileCmd measures the file or folder and asks before deleting it.
