@@ -49,6 +49,13 @@ func (m *model) openMenu(l *Node, x, y int) tea.Cmd {
 	act := func(prefixKey string) func() tea.Cmd {
 		return func() tea.Cmd { return m.keyPrefix(prefixKey) }
 	}
+	tok := m.clickTok
+	m.clickTok = ""
+	cands := pathCandidates(tok)
+	pasteLabel := T("menu.pastefile")
+	if m.fileClip != nil {
+		pasteLabel = T("menu.pastefilen", m.fileClip.name())
+	}
 	items := []menuItem{
 		{label: T("menu.copy"), hint: "y", enabled: hasSel, run: func() tea.Cmd {
 			return m.copyText(p.SelText(p.Sel))
@@ -58,6 +65,23 @@ func (m *model) openMenu(l *Node, x, y int) tea.Cmd {
 		}},
 		{label: T("menu.paste"), hint: "Ctrl+B ]", enabled: connected, run: m.pasteText},
 		{label: T("menu.copymode"), hint: "Ctrl+B [", enabled: true, run: func() tea.Cmd { m.enterCopy(); return nil }},
+		{sep: true},
+		{label: T("menu.copyfile"), enabled: connected && len(cands) > 0, run: func() tea.Cmd {
+			m.setStatus(T("file.looking"))
+			return m.copyFileCmd(p, tok)
+		}},
+		{label: pasteLabel, enabled: connected && m.fileClip != nil, run: func() tea.Cmd {
+			return m.pasteFileCmd(m.fileClip, p)
+		}},
+		{label: T("menu.copycontent"), enabled: connected && len(cands) > 0, run: func() tea.Cmd {
+			m.setStatus(T("file.looking"))
+			return m.copyContentCmd(p, tok)
+		}},
+		{label: T("menu.editfile"), enabled: connected && len(cands) > 0, run: func() tea.Cmd {
+			m.setStatus(T("file.looking"))
+			return m.editFileCmd(p, tok)
+		}},
+		{label: T("menu.trackcwd"), enabled: connected && p.Cwd() == "", run: func() tea.Cmd { return m.trackCwd(p) }},
 		{sep: true},
 		{label: T("menu.splith"), hint: "Ctrl+B %", enabled: true, run: act("%")},
 		{label: T("menu.splitv"), hint: "Ctrl+B \"", enabled: true, run: act("\"")},

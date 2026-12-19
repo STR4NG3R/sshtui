@@ -58,6 +58,23 @@ En el menú de hosts: `a` agregar, `e` editar, `d` borrar, `enter` conectar, `s`
 Al elegir host para un split o pestaña, la primera opción es "el mismo host del panel actual".
 Cargar una sesión agrega sus pestañas después de las que ya estén abiertas.
 
+### Copiar y pegar archivos entre paneles
+
+Después de un `ls`, clic derecho sobre un nombre de archivo y "Copiar archivo bajo el cursor" (también funciona con
+una selección). Luego clic derecho en cualquier panel, del mismo host u otro, y "Pegar archivo aquí". El archivo viaja
+por SFTP a través de tus conexiones de sshtui, hacia la carpeta de ese panel. Nunca reemplaza un archivo existente:
+la copia se llama `nombre (1).ext`. Solo se copian archivos, no carpetas.
+
+sshtui conoce la carpeta del shell mediante OSC 7. Si el panel no la reporta, usa "Rastrear carpeta actual" del menú:
+escribe una línea para bash/zsh en ese shell. Sin eso, los nombres se resuelven contra la carpeta personal.
+El servidor necesita el subsistema SFTP.
+
+Dos entradas más en el mismo menú: "Copiar contenido del archivo al portapapeles" (texto de hasta 1 MiB, a tu
+portapapeles local) y "Editar archivo con editor local". Esta descarga el archivo a una carpeta temporal privada,
+abre `$VISUAL` / `$EDITOR` y lo sube si lo cambiaste. Pregunta antes de sobrescribir si el archivo cambió en el
+servidor mientras editabas, sube mediante un archivo temporal y renombrado, y conserva modo y dueño. Si la subida
+falla, conserva tu copia editada y muestra su ruta. Hasta 5 MiB; sin sudo, así que falla con archivos que solo root puede escribir.
+
 ## Modos (como vim)
 
 La esquina inferior derecha muestra el modo actual.

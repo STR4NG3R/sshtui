@@ -18,6 +18,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -51,6 +52,8 @@ type Pane struct {
 	client *ssh.Client
 	sess   *ssh.Session
 	stdin  io.WriteCloser
+	sftp   *sftp.Client
+	cwd    atomic.Value // string, directory reported by the shell (OSC 7)
 
 	Scroll int  // lines scrolled back (UI state)
 	Sel    *Sel // selection / copy cursor (UI state)
@@ -74,8 +77,9 @@ func (p *Pane) emu() *vt.SafeEmulator {
 		p.em = vt.NewSafeEmulator(p.w, p.h)
 		p.em.SetScrollbackSize(5000)
 		p.em.SetCallbacks(vt.Callbacks{
-			EnableMode:  func(md ansi.Mode) { p.mouseBits.Or(mouseBit(md)) },
-			DisableMode: func(md ansi.Mode) { p.mouseBits.And(^mouseBit(md)) },
+			EnableMode:       func(md ansi.Mode) { p.mouseBits.Or(mouseBit(md)) },
+			DisableMode:      func(md ansi.Mode) { p.mouseBits.And(^mouseBit(md)) },
+			WorkingDirectory: func(s string) { p.setCwd(parseCwd(s)) },
 		})
 		em := p.em
 		// The emulator answers terminal queries (cursor position, etc.) via
@@ -165,6 +169,7 @@ func (p *Pane) Connect(h Host, password string, send func(any)) {
 	gen := p.gen
 	p.state = PaneConnecting
 	p.mouseBits.Store(0)
+	p.cwd.Store("")
 	w, hh := p.w, p.h
 	p.Title = h.Name
 	p.mu.Unlock()
@@ -279,10 +284,13 @@ type connError struct{ error }
 func (p *Pane) Close() {
 	p.mu.Lock()
 	p.gen++
-	sess, client, in := p.sess, p.client, p.stdin
-	p.sess, p.client, p.stdin = nil, nil, nil
+	sess, client, in, sc := p.sess, p.client, p.stdin, p.sftp
+	p.sess, p.client, p.stdin, p.sftp = nil, nil, nil, nil
 	p.state = PaneIdle
 	p.mu.Unlock()
+	if sc != nil {
+		_ = sc.Close()
+	}
 	if in != nil {
 		_ = in.Close()
 	}
@@ -309,7 +317,7 @@ func (p *Pane) Destroy() {
 // markEnded is called by the UI after paneEndMsg; it prints the reason.
 func (p *Pane) markEnded(err error) {
 	p.mu.Lock()
-	p.sess, p.client, p.stdin = nil, nil, nil
+	p.sess, p.client, p.stdin, p.sftp = nil, nil, nil, nil
 	p.state = PaneDead
 	p.mu.Unlock()
 	var msg string

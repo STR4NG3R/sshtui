@@ -312,6 +312,16 @@ func (m *model) onMouse(msg tea.MouseMsg) tea.Cmd {
 			m.forward(t, l, msg, uv.MouseRight)
 			return nil
 		}
+		ox, oy := m.origin(t, l)
+		m.clickTok = ""
+		if inContent {
+			pos := p.PosAt(msg.X-ox, by-oy)
+			if p.Sel != nil && p.Sel.contains(pos.Line, pos.Col) {
+				m.clickTok = p.SelText(p.Sel)
+			} else {
+				m.clickTok = p.tokenAt(pos)
+			}
+		}
 		return m.openMenu(l, msg.X, msg.Y)
 	case tea.MouseButtonMiddle:
 		if remote {

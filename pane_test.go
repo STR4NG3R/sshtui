@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -76,6 +77,19 @@ func startTestServerKeys(t *testing.T) (host string, port int, edPub ssh.PublicK
 									ch.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
 									ch.Close()
 								}()
+							case "subsystem":
+								if len(r.Payload) >= 4 && string(r.Payload[4:]) == "sftp" {
+									r.Reply(true, nil)
+									go func() {
+										srv, err := sftp.NewServer(ch)
+										if err == nil {
+											_ = srv.Serve()
+										}
+										ch.Close()
+									}()
+								} else {
+									r.Reply(false, nil)
+								}
 							default:
 								r.Reply(false, nil)
 							}

@@ -63,6 +63,7 @@ type inputState struct {
 type confirmState struct {
 	text  string
 	onYes func() tea.Cmd
+	onNo  func()
 }
 
 type model struct {
@@ -85,7 +86,9 @@ type model struct {
 	menu       *menuState
 	fwd        *fwdState
 	msel       *mouseSel
-	clip       string // internal clipboard buffer
+	clip       string   // internal clipboard buffer
+	fileClip   *fileRef // remote file picked with "Copy file"
+	clickTok   string   // text under the last right click
 
 	lastClick  time.Time
 	lastClickX int
@@ -149,6 +152,20 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = tick()
 	case paneEndMsg:
 		cmd = m.onPaneEnd(msg)
+	case statusMsg:
+		m.setStatus(string(msg))
+	case editReadyMsg:
+		cmd = m.onEditReady(msg)
+	case editDoneMsg:
+		cmd = m.onEditDone(msg)
+	case clipTextMsg:
+		if msg.err != nil {
+			m.setStatus(T("file.failed", msg.err))
+		} else {
+			cmd = m.copyText(msg.text)
+		}
+	case fileCopiedMsg:
+		m.onFileCopied(msg)
 	case unlockMsg:
 		cmd = m.onUnlock(msg)
 	case tea.KeyMsg:
@@ -212,6 +229,9 @@ func (m *model) onKey(msg tea.KeyMsg) tea.Cmd {
 			}
 		case "n", "N", "esc", "ctrl+c":
 			m.mode = m.returnMode()
+			if m.confirm.onNo != nil {
+				m.confirm.onNo()
+			}
 		}
 	case modeHelp:
 		switch msg.String() {

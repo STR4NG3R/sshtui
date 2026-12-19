@@ -122,6 +122,23 @@ places. Connections keep running. From the keyboard: `Ctrl+B {` and `Ctrl+B }`.
 * If the remote program uses the mouse (vim with `mouse=a`, tmux, htop, mc), clicks, drags and wheel go to it.
   Hold Shift to select locally instead.
 
+### Copy and paste files between panes
+
+After an `ls`, right click on a file name and choose "Copy file under cursor" (a selection also works).
+Then right click in any pane, on the same or another host, and choose "Paste file here". The file is streamed
+through SFTP over your sshtui connections, into the folder of that pane. An existing file is never replaced:
+the copy is named `name (1).ext`. Only regular files are copied, not folders.
+
+sshtui learns the folder of the shell from OSC 7. If the pane does not report it, use "Track current folder" in
+the menu: it types a one-line bash/zsh snippet into that shell. Without it, names resolve against the home folder.
+The server needs the SFTP subsystem.
+
+Two more entries in the same menu: "Copy file contents to clipboard" (text files up to 1 MiB, to your local
+clipboard) and "Edit file with local editor". The latter downloads the file to a private temp folder, opens
+`$VISUAL` / `$EDITOR`, and uploads it if you changed it. It asks before overwriting when the file changed on the
+server meanwhile, uploads through a temporary file and rename, and keeps the mode and owner. If the upload fails,
+your edited copy is kept and its path is shown. Files up to 5 MiB; no sudo, so files only root can write fail.
+
 ### Vim-like modes
 
 ![Copy mode with a visual selection](docs/screenshots/copymode.png)
